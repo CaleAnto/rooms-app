@@ -14,10 +14,19 @@
 
       <ul class="room-list">
         <li v-for="room in rooms" :key="room.id" class="room-item">
-          <strong>{{ room.name }}</strong> (Capacity: {{ room.capacity }})
-          <div class="room-actions">
-            <button @click="selectRoom(room)">Open</button>
-            <button v-if="user?.role === 'manager'" @click="deleteRoom(room.id)">Delete</button>
+          <div v-if="editingRoomId === room.id">
+            <input v-model="editRoomName" placeholder="Room name" />
+            <input type="number" v-model.number="editRoomCapacity" placeholder="Capacity" />
+            <button @click="saveRoom(room.id)">Save</button>
+            <button @click="cancelEdit">Cancel</button>
+          </div>
+          <div v-else>
+            <strong>{{ room.name }}</strong> (Capacity: {{ room.capacity }})
+            <div class="room-actions">
+              <button @click="selectRoom(room)">Open</button>
+              <button v-if="user?.role === 'manager'" @click="editRoom(room)">Edit</button>
+              <button v-if="user?.role === 'manager'" @click="deleteRoom(room.id)">Delete</button>
+            </div>
           </div>
         </li>
       </ul>
@@ -27,73 +36,133 @@
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { useSupabaseUser } from '../composables/useSupabaseUser'
 import { useRouter } from 'vue-router'
+import { useSupabaseClient } from '../composables/useSupabaseClient'
 
 const router = useRouter()
-const { getUser, logout: supabaseLogout } = useSupabaseUser()
-const rawUser = getUser()
+const supabase = useSupabaseClient()
 
-const user = {
-  ...rawUser.user,
-  role: rawUser.user.user_metadata?.role || rawUser.user.role,
-  sub: rawUser.user.id
-}
-
+const user = ref<any>(null)
 const rooms = ref<any[]>([])
 const newRoomName = ref('')
 const newRoomCapacity = ref(0)
 
-const logout = async () => {
-  try {
-    await supabaseLogout()
-    localStorage.removeItem('currentRoom')
-    router.push('/login')
-  } catch (err: any) {
-    alert('Logout failed: ' + err.message)
+const editingRoomId = ref<string | null>(null)
+const editRoomName = ref('')
+const editRoomCapacity = ref(0)
+
+onMounted(async () => {
+  const { data } = await supabase.auth.getUser()
+  if (!data.user) return router.push('/login')
+  user.value = {
+    ...data.user,
+    role: data.user.user_metadata?.role || 'employee',
+    sub: data.user.id
   }
+  await fetchRooms()
+})
+
+const getAccessToken = async () => {
+  const { data: sessionData } = await supabase.auth.getSession()
+  return sessionData?.session?.access_token
+}
+
+// Logout
+const logout = async () => {
+  await supabase.auth.signOut()
+  localStorage.removeItem('currentRoom')
+  router.push('/login')
 }
 
 const fetchRooms = async () => {
-  const res = await fetch('/api/rooms', {
-    headers: { 'Authorization': `Bearer ${rawUser?.access_token}` }
-  })
-  if (!res.ok) throw new Error('Cannot fetch rooms')
-  rooms.value = await res.json()
+  try {
+    const token = await getAccessToken()
+    const res = await fetch('/api/rooms', {
+      headers: { 'Authorization': `Bearer ${token}` }
+    })
+    if (!res.ok) throw new Error(await res.text())
+    rooms.value = await res.json()
+  } catch (err: any) {
+    alert('Error fetching rooms: ' + err.message)
+  }
 }
 
 const addRoom = async () => {
   if (!newRoomName.value || !newRoomCapacity.value) return
-  const res = await fetch('/api/rooms', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${rawUser?.access_token}`
-    },
-    body: JSON.stringify({ name: newRoomName.value, capacity: newRoomCapacity.value })
-  })
-  if (!res.ok) return alert('Cannot add room')
-  newRoomName.value = ''
-  newRoomCapacity.value = 0
-  await fetchRooms()
+  try {
+    const token = await getAccessToken()
+    const res = await fetch('/api/rooms', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      },
+      body: JSON.stringify({ name: newRoomName.value, capacity: newRoomCapacity.value })
+    })
+    if (!res.ok) throw new Error(await res.text())
+    newRoomName.value = ''
+    newRoomCapacity.value = 0
+    await fetchRooms()
+  } catch (err: any) {
+    alert('Cannot add room: ' + err.message)
+  }
 }
 
 const deleteRoom = async (id: string) => {
-  const res = await fetch(`/api/rooms/${id}`, {
-    method: 'DELETE',
-    headers: { 'Authorization': `Bearer ${rawUser?.access_token}` }
-  })
-  if (!res.ok) return alert('Cannot delete room')
-  await fetchRooms()
+  try {
+    const token = await getAccessToken()
+    const res = await fetch(`/api/rooms/${id}`, {
+      method: 'DELETE',
+      headers: { 'Authorization': `Bearer ${token}` }
+    })
+    if (!res.ok) throw new Error(await res.text())
+    await fetchRooms()
+  } catch (err: any) {
+    alert('Cannot delete room: ' + err.message)
+  }
+}
+
+const editRoom = (room: any) => {
+  editingRoomId.value = room.id
+  editRoomName.value = room.name
+  editRoomCapacity.value = room.capacity
+}
+
+const cancelEdit = () => {
+  editingRoomId.value = null
+  editRoomName.value = ''
+  editRoomCapacity.value = 0
+}
+
+const saveRoom = async (id: string) => {
+  if (!editRoomName.value || !editRoomCapacity.value) return alert('Name and capacity required')
+  try {
+    const token = await getAccessToken()
+    const res = await fetch(`/api/rooms/${id}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      },
+      body: JSON.stringify({ name: editRoomName.value, capacity: editRoomCapacity.value })
+    })
+    if (!res.ok) throw new Error(await res.text())
+    editingRoomId.value = null
+    editRoomName.value = ''
+    editRoomCapacity.value = 0
+    await fetchRooms()
+  } catch (err: any) {
+    alert('Cannot update room: ' + err.message)
+  }
 }
 
 const selectRoom = (room: any) => {
   localStorage.setItem('currentRoom', JSON.stringify(room))
   router.push({ path: '/Bookings', query: { roomId: room.id } })
 }
-
-onMounted(fetchRooms)
 </script>
+
+
 
 <style scoped>
 .rooms-wrapper {

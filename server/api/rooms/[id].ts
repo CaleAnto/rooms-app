@@ -1,42 +1,62 @@
 import { getQuery, readBody, createError, defineEventHandler } from 'h3'
 import { getUserFromEvent, requireRole } from '../../utils/serverUtils'
-import { prisma } from '../../utils/prisma'
+import { supabase } from '../../utils/supabase'
 
 export default defineEventHandler(async (event) => {
   const id = event.context.params?.id
   const method = event.method
-  const user = getUserFromEvent(event)
 
-  if (!user || !user.sub) {
-    throw createError({ statusCode: 401, statusMessage: 'Unauthorized' })
-  }
+  const user = await getUserFromEvent(event)
+  if (!user) throw createError({ statusCode: 401, statusMessage: 'Unauthorized' })
 
-  if (!id || typeof id !== 'string') {
-    throw createError({ statusCode: 400, statusMessage: 'Room id is required' })
-  }
+  if (!id || typeof id !== 'string') throw createError({ statusCode: 400, statusMessage: 'Room id is required' })
 
   // GET
   if (method === 'GET') {
-    const room = await prisma.room.findUnique({
-      where: { id },
-      include: {
-        bookings:
-          user.role === 'employee'
-            ? { where: { userId: user.sub }, orderBy: { startTime: 'asc' } }
-            : { orderBy: { startTime: 'asc' } },
-      },
-    })
-    if (!room) throw createError({ statusCode: 404, statusMessage: 'Room not found' })
-    return room
+    const { data: room, error: roomError } = await supabase
+      .from('rooms')
+      .select('*')
+      .eq('id', id)
+      .single()
+
+    if (roomError) throw createError({ statusCode: 404, statusMessage: 'Room not found' })
+
+    let { data: bookings, error: bookingsError } = await supabase
+      .from('bookings')
+      .select('*')
+      .eq('roomId', id)
+      .order('startTime', { ascending: true })
+
+    if (bookingsError) throw createError({ statusCode: 500, statusMessage: bookingsError.message })
+
+    const role = user.role === 'employee' || user.role === 'manager' ? user.role : user.user_metadata?.role
+    if (role === 'employee') {
+      bookings = bookings.filter(b => b.userId === user.id)
+    }
+
+    return { ...room, bookings }
   }
 
-  // PATCH / DELETE — manager
+  // PATCH / DELETE - возможны только для manager
   requireRole(user, 'manager')
 
   if (method === 'DELETE') {
-    const exists = await prisma.room.findUnique({ where: { id } })
-    if (!exists) throw createError({ statusCode: 404, statusMessage: 'Room not found' })
-    await prisma.room.delete({ where: { id } })
+
+    const { data: exists, error: existsError } = await supabase
+      .from('rooms')
+      .select('id')
+      .eq('id', id)
+      .single()
+
+    if (existsError) throw createError({ statusCode: 404, statusMessage: 'Room not found' })
+
+    const { error: deleteError } = await supabase
+      .from('rooms')
+      .delete()
+      .eq('id', id)
+
+    if (deleteError) throw createError({ statusCode: 500, statusMessage: deleteError.message })
+
     return { message: 'Room deleted' }
   }
 
@@ -48,13 +68,20 @@ export default defineEventHandler(async (event) => {
     if (body.capacity !== undefined && body.capacity <= 0) {
       throw createError({ statusCode: 400, statusMessage: 'Capacity must be > 0' })
     }
-    return await prisma.room.update({
-      where: { id },
-      data: {
-        ...(body.name && { name: body.name }),
-        ...(body.capacity !== undefined && { capacity: body.capacity }),
-      },
-    })
+
+    const updateData: any = {}
+    if (body.name) updateData.name = body.name
+    if (body.capacity !== undefined) updateData.capacity = body.capacity
+
+    const { data: updatedRoom, error: updateError } = await supabase
+      .from('rooms')
+      .update(updateData)
+      .eq('id', id)
+      .select()
+      .single()
+
+    if (updateError) throw createError({ statusCode: 500, statusMessage: updateError.message })
+    return updatedRoom
   }
 
   throw createError({ statusCode: 405, statusMessage: 'Method Not Allowed' })

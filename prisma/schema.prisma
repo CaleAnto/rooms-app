@@ -14,17 +14,21 @@ datasource db {
 }
 
 model Room {
-  id       String    @id @default(uuid())
-  name     String
-  capacity Int
-  bookings Booking[]
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name      String
+  capacity  Int
+  bookings  Booking[]
+
+  @@map("rooms")       // ✅ таблица: rooms (без кавычек)
 }
 
 model Booking {
-  id        String   @id @default(uuid())
-  roomId    String
-  userId    String
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  roomId    String   @db.Uuid
+  userId    String   @db.Uuid
   startTime DateTime
-  endTime   DateTime
-  room      Room     @relation(fields: [roomId], references: [id])
+  endTime   DateTime 
+  room      Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  @@map("bookings")    // ✅ таблица: bookings (без кавычек)
 }

@@ -1,0 +1,29 @@
+{
+  "name": "room-booking-system",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "build": "nuxt build",
+    "dev": "nuxt dev",
+    "generate": "nuxt generate",
+    "preview": "nuxt preview",
+    "postinstall": "nuxt prepare"
+  },
+  "dependencies": {
+    "nuxt": "^4.0.0",
+    "@nuxtjs/supabase": "^2.0.3",
+    "h3": "^1.10.0",
+    "jsonwebtoken": "^9.0.3",
+    "pg": "^8.11.3",
+    "vue": "^3.5.0",
+    "vue-router": "^4.5.0",
+    "dotenv": "^16.4.5"
+  },
+    "devDependencies": {
+    "prisma": "^5.22.0",
+    "@prisma/client": "^5.22.0",
+    "@types/jsonwebtoken": "^9.0.5",
+    "typescript": "^5.5.4"
+  }
+
+}

@@ -24,72 +24,98 @@
 
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue'
-import { useSupabaseUser } from '../composables/useSupabaseUser'
 import { useSupabaseClient } from '../composables/useSupabaseClient'
 import { useRouter } from 'vue-router'
 
 const router = useRouter()
-const { getUser } = useSupabaseUser()
-const rawUser = getUser()
 const supabase = useSupabaseClient()
 
-if (!rawUser?.user) router.push('/login')
-
-const user = {
-  ...rawUser.user,
-  role: rawUser.user.user_metadata?.role || rawUser.user.role,
-  sub: rawUser.user.id
-}
-
+const user = ref<any>(null)
 const room = ref<any>(JSON.parse(localStorage.getItem('currentRoom') || '{}'))
 const bookings = ref<any[]>([])
 const startTime = ref('')
 const endTime = ref('')
 
+const getAccessToken = async () => {
+  const { data: sessionData } = await supabase.auth.getSession()
+  return sessionData?.session?.access_token
+}
+
+const initUser = async () => {
+  const { data } = await supabase.auth.getUser()
+  if (!data.user) return router.push('/login')
+  user.value = {
+    ...data.user,
+    role: data.user.user_metadata?.role || 'employee',
+    sub: data.user.id
+  }
+}
+
 const fetchBookings = async () => {
   if (!room.value.id) return
-  const res = await fetch(`/api/rooms/${room.value.id}`, {
-    headers: { Authorization: `Bearer ${rawUser?.access_token}` }
-  })
-  if (!res.ok) return alert('Cannot fetch bookings')
-  const data = await res.json()
-  bookings.value = data.bookings || []
+  try {
+    const token = await getAccessToken()
+    const res = await fetch(`/api/rooms/${room.value.id}`, {
+      headers: { Authorization: `Bearer ${token}` }
+    })
+    if (!res.ok) throw new Error(await res.text())
+    const data = await res.json()
+    bookings.value = data.bookings || []
+  } catch (err: any) {
+    alert('Cannot fetch bookings: ' + err.message)
+  }
 }
 
 const createBooking = async () => {
   if (!startTime.value || !endTime.value) return alert('Start and End required')
-  const res = await fetch('/api/bookings', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${rawUser?.access_token}`
-    },
-    body: JSON.stringify({ roomId: room.value.id, startTime: startTime.value, endTime: endTime.value })
-  })
-  if (!res.ok) {
-    const error = await res.json().catch(() => ({}))
-    return alert(error.statusMessage || 'Cannot create booking')
+  try {
+    const token = await getAccessToken()
+    const res = await fetch('/api/bookings', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify({
+        roomId: room.value.id,
+        startTime: startTime.value,
+        endTime: endTime.value
+      })
+    })
+    if (!res.ok) {
+      const error = await res.json().catch(() => ({}))
+      return alert(error.statusMessage || 'Cannot create booking')
+    }
+    startTime.value = ''
+    endTime.value = ''
+    await fetchBookings()
+  } catch (err: any) {
+    alert('Cannot create booking: ' + err.message)
   }
-  startTime.value = ''
-  endTime.value = ''
 }
 
 const deleteBooking = async (id: string) => {
-  const res = await fetch(`/api/bookings/${id}`, {
-    method: 'DELETE',
-    headers: { Authorization: `Bearer ${rawUser?.access_token}` }
-  })
-  if (!res.ok) {
-    const error = await res.json().catch(() => ({}))
-    return alert(error.statusMessage || 'Cannot delete booking')
+  try {
+    const token = await getAccessToken()
+    const res = await fetch(`/api/bookings/${id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` }
+    })
+    if (!res.ok) {
+      const error = await res.json().catch(() => ({}))
+      return alert(error.statusMessage || 'Cannot delete booking')
+    }
+    await fetchBookings()
+  } catch (err: any) {
+    alert('Cannot delete booking: ' + err.message)
   }
 }
 
 const canDelete = (b: any) => {
   const now = Date.now()
   const startUTC = Date.parse(b.startTime)
-  const isManager = user?.role === 'manager'
-  const isOwner = String(b.userId) === String(user.sub)
+  const isManager = user.value?.role === 'manager'
+  const isOwner = String(b.userId) === String(user.value?.sub)
   return isManager || (isOwner && startUTC > now)
 }
 
@@ -101,8 +127,7 @@ const goBackToRooms = () => {
 }
 
 let channel: any = null
-
-const setupRealtime = () => {
+const setupRealtime = async () => {
   if (!room.value.id) return
 
   channel = supabase
@@ -112,11 +137,10 @@ const setupRealtime = () => {
       {
         event: '*',
         schema: 'public',
-        table: 'Booking',
-        filter: user.role === 'manager' ? undefined : `userId=eq.${user.sub}`
+        table: 'bookings',
+        filter: user.value.role === 'manager' ? undefined : `userId=eq.${user.value.sub}`
       },
       (payload: any) => {
-        console.log('Realtime payload:', payload)
         if (payload.eventType === 'INSERT') {
           if (!bookings.value.some(b => b.id === payload.new.id)) bookings.value.push(payload.new)
         } else if (payload.eventType === 'UPDATE') {
@@ -133,8 +157,9 @@ const setupRealtime = () => {
 }
 
 onMounted(async () => {
+  await initUser()
   await fetchBookings()
-  setupRealtime()
+  await setupRealtime()
 })
 
 onUnmounted(() => {
@@ -144,6 +169,7 @@ onUnmounted(() => {
   }
 })
 </script>
+
 
 <style scoped>
 .bookings-page {

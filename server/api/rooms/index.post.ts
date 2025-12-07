@@ -1,28 +1,30 @@
+// server/api/rooms/index.post.ts
 import { defineEventHandler, readBody, createError } from 'h3'
-import { getUserFromEvent } from '../../utils/serverUtils'
-import { prisma } from '../../utils/prisma'
+import { getUserFromEvent, requireRole } from '../../utils/serverUtils'
+import { supabase } from '../../utils/supabase'
 
 export default defineEventHandler(async (event) => {
-    
-  const user = getUserFromEvent(event)
+  const user = await getUserFromEvent(event)
+  if (!user) throw createError({ statusCode: 401, statusMessage: 'Unauthorized' })
+    console.log('Authenticated user:', user)
 
-  if (!user) {
-    throw createError({ statusCode: 401, statusMessage: 'Unauthorized' })
-  }
-
-  if (user.role !== 'manager') {
-    throw createError({ statusCode: 403, statusMessage: 'Only manager can create rooms' })
-  }
+  // Только manager может создавать комнаты
+  requireRole(user, 'manager')
 
   const { name, capacity } = await readBody(event)
+  if (!name || capacity === undefined) throw createError({ statusCode: 400, statusMessage: 'Missing data' })
+  if (capacity <= 0) throw createError({ statusCode: 400, statusMessage: 'Capacity must be > 0' })
 
-  if (!name || !capacity) {
-    throw createError({ statusCode: 400, statusMessage: 'Missing data' })
-  }
+  const { data: room, error } = await supabase
+    .from('rooms')       
+    .insert({ 
+      name, 
+      capacity 
+    })
+    .select('*')       
+    .single()
 
-  const room = await prisma.room.create({
-    data: { name, capacity }
-  })
+  if (error) throw createError({ statusCode: 500, statusMessage: error.message })
 
   return room
 })
